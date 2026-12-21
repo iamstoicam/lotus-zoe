@@ -1,0 +1,164 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#090d18"><title>Lotus para Rixzo ^^</title><style>
+:root{color-scheme:dark;--matte:#090d18;--accent:#f5dda3;--controls-height:3.4rem}*{box-sizing:border-box}body{margin:0;background:var(--matte)}.player{--usable-height:calc(100svh - var(--controls-height) - env(safe-area-inset-top) - env(safe-area-inset-bottom));--stage-width:calc(max(0px,var(--usable-height)) * .5625);display:flex;flex-direction:column;justify-content:center;align-items:center;min-height:100svh;padding-block:env(safe-area-inset-top) env(safe-area-inset-bottom)}.stage{position:relative;width:min(100%,var(--stage-width));aspect-ratio:9/16;background:#101528}canvas{display:block;width:100%;height:100%;position:absolute;inset:0}.controls{display:flex;align-items:center;width:min(100%,max(17rem,var(--stage-width)));min-height:var(--controls-height);padding:.25rem .5rem;gap:.35rem;border-top:1px solid #2c3552;background:#12192b}.controls button{display:grid;place-items:center;flex:0 0 auto;width:2.65rem;height:2.65rem;padding:0;border:1px solid transparent;border-radius:.45rem;background:transparent;color:#d9def1;cursor:pointer}.controls button:hover{border-color:#465370;background:#25314a}.controls svg{width:1.22rem;height:1.22rem;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}#play,#sound[aria-pressed=true]{color:var(--accent);background:#2e2e3d}#seek{--progress:0%;flex:1;min-width:0;height:2rem;margin-inline:.2rem;appearance:none;background:transparent;cursor:pointer}#seek::-webkit-slider-runnable-track{height:.18rem;border-radius:1rem;background:linear-gradient(to right,var(--accent) var(--progress),#46516d var(--progress))}#seek::-moz-range-track{height:.18rem;border-radius:1rem;background:linear-gradient(to right,var(--accent) var(--progress),#46516d var(--progress))}#seek::-webkit-slider-thumb{appearance:none;width:.65rem;height:.65rem;margin-top:-.235rem;border-radius:50%;background:var(--accent)}#seek::-moz-range-thumb{width:.65rem;height:.65rem;border:0;border-radius:50%;background:var(--accent)}#start{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:3.65rem;height:3.65rem;border:1px solid #f5dda3a8;border-radius:50%;color:var(--accent);background:#0c1324e8;cursor:pointer;display:grid;place-items:center}#start svg{width:1.55rem;height:1.55rem;fill:currentColor}#start[hidden],button[hidden]{display:none}button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.player:fullscreen{--usable-height:calc(100dvh - var(--controls-height));padding:0;background:var(--matte)}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}@media(max-width:22rem),(max-height:33rem){.controls{gap:.2rem;padding-inline:.25rem}.controls button{width:2.4rem}}
+</style></head><body><main class="player"><div class="stage"><canvas id="pond" role="img" aria-label="Estanque de lotos y nenúfares, dibujado con caracteres ASCII"></canvas><button id="start" aria-label="Reproducir con música" hidden><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg></button></div><div class="controls" role="group" aria-label="Reproducción"><button id="play" aria-label="Pausar"><svg viewBox="0 0 24 24"><path id="play-shape" d="M8 5v14m8-14v14"/></svg></button><input id="seek" type="range" min="0" max="24" step=".01" value="0" aria-label="Avance"><button id="sound" aria-label="Música" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 9h4l4-4v14l-4-4H4z"/><path id="waves" d="M15 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/><path id="mute" d="m16 10 4 4m0-4-4 4"/></svg></button><button id="save" aria-label="Guardar PNG" title="Guardar PNG"><svg viewBox="0 0 24 24"><path d="M13 19H4V5h16v7M4 15l5-5 4 4m-1-1 3-3 3 3m2 1v7m-3-3 3 3 3-3"/></svg></button><button id="video" aria-label="Grabar video" title="Grabar video de 24 segundos"><svg viewBox="0 0 24 24"><path d="M13 18H4V5h16v6m-16 3 5-4 4 4m7-2v9m-3-3 3 3 3-3"/></svg></button><button id="expand" aria-label="Pantalla completa" title="Pantalla completa"><svg viewBox="0 0 24 24"><path id="expand-shape" d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></svg></button></div><span class="sr" id="status" role="status"></span></main><script>
+'use strict';
+const $=s=>document.querySelector(s), canvas=$('#pond'), out=canvas.getContext('2d'), stage=$('.stage'), player=$('.player'), seek=$('#seek');
+const W=640,H=W*16/9,D=24,TAU=2*Math.PI,cols=112,rows=199,mono='"SFMono-Regular", Consolas, "Liberation Mono", monospace';
+let time=0,playing=!matchMedia('(prefers-reduced-motion: reduce)').matches,seeking=false,last=null,soundOn=false,recording=false,audio=null,master=null,voices=[],audioStart=0,sw=0,sh=0;
+const rnd=n=>{let v=Math.sin(n*127.1+311.7)*43758.5453;return v-Math.floor(v)};
+const phase=(n=1)=>TAU*n*time/D;
+const N=cols*rows, depth=new Float32Array(N), leafDepth=new Float32Array(N), rgb=new Float32Array(N*3), shade=new Float32Array(N);
+const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+const mix=(a,b,t)=>a+(b-a)*t;
+let drawingPads=false;
+const flowers=[{x:.20,y:.23,s:.19,p:1,a:.4},{x:.82,y:.70,s:.22,p:2,a:1.2},{x:.50,y:.51,s:.43,p:0,a:.1}];
+function flowerReserve(x,y){return flowers.some(f=>{let cx=f.x*cols,cy=f.y*rows;let dx=(x-cx)/(113*f.s+2),dy=(y-cy+12*f.s)/(86*f.s+2);return dx*dx+dy*dy<1;});}
+const palettes=[[[69,30,66],[235,126,180],[255,223,233]],[[62,40,89],[178,133,231],[238,218,255]],[[75,36,61],[246,160,185],[255,232,218]]];
+
+// Orthographic pond: +Y points toward the viewer, +Z points upward.
+// Every surface is rasterized into a depth buffer before ASCII conversion.
+function water(){
+ depth.fill(-1e6);
+ let t=phase(), lx=cols*(.46+.28*Math.sin(t)), ly=rows*(.40+.18*Math.cos(t));
+ for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+  let i=y*cols+x,k=i*3,dx=(x-lx)/cols,dy=(y-ly)/cols;
+  let pool=Math.exp(-(dx*dx+dy*dy)*3.8);
+  let wave=Math.sin(y*.53+1.7*Math.sin(x*.09+t)-t*2);
+  let fine=Math.sin(y*1.25+x*.17+t*3);
+  let glint=Math.pow(Math.max(0,wave*.72+fine*.28),8)*(.24+.76*pool);
+  let vign=clamp(1-.48*Math.pow((x-cols*.5)/(cols*.62),2)-.27*Math.pow((y-rows*.5)/(rows*.65),2),.25,1);
+  rgb[k]=(18+19*pool+49*glint)*vign;
+  rgb[k+1]=(32+33*pool+65*glint)*vign;
+  rgb[k+2]=(49+45*pool+79*glint)*vign;
+ }
+ // Ripples, drawn in the water plane, below all solid geometry.
+ for(const [cx,cy,sz] of [[.48,.52,1],[.18,.27,.55],[.79,.72,.65]]){
+  for(let j=0;j<3;j++){let u=(j/3+time/D)%1,r=(.09+.17*u)*sz;
+   for(let a=0;a<240;a++){let q=TAU*a/240,x=Math.round(cols*(cx+r*Math.cos(q))),y=Math.round(rows*cy+cols*r*.72*Math.sin(q));
+    if(x<0||x>=cols||y<0||y>=rows)continue;
+    let k=(y*cols+x)*3,v=Math.sin(Math.PI*u)*(.3+.7*Math.pow(Math.sin(q*2+t),2));
+    rgb[k]+=23*v;rgb[k+1]+=42*v;rgb[k+2]+=53*v;
+   }
+  }
+ }
+}
+function tri(a,b,c){
+ let minX=Math.max(0,Math.floor(Math.min(a.x,b.x,c.x))),maxX=Math.min(cols-1,Math.ceil(Math.max(a.x,b.x,c.x)));
+ let minY=Math.max(0,Math.floor(Math.min(a.y,b.y,c.y))),maxY=Math.min(rows-1,Math.ceil(Math.max(a.y,b.y,c.y)));
+ let den=(b.y-c.y)*(a.x-c.x)+(c.x-b.x)*(a.y-c.y);if(Math.abs(den)<.0001)return;
+ for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){
+  let u=((b.y-c.y)*(x+.5-c.x)+(c.x-b.x)*(y+.5-c.y))/den,v=((c.y-a.y)*(x+.5-c.x)+(a.x-c.x)*(y+.5-c.y))/den,w=1-u-v;
+  if(u<0||v<0||w<0)continue;if(drawingPads&&flowerReserve(x+.5,y+.5))continue;let z=u*a.z+v*b.z+w*c.z,i=y*cols+x;if(z<=depth[i])continue;
+  depth[i]=z;let k=i*3;rgb[k]=u*a.r+v*b.r+w*c.r;rgb[k+1]=u*a.g+v*b.g+w*c.g;rgb[k+2]=u*a.b+v*b.b+w*c.b;
+ }
+}
+function project(cx,cy,s,x,y,z,r,g,b){
+ return {x:cx+x*s,y:cy+(.72*y-.70*z)*s,z:(.70*y+.72*z)*s,r,g,b};
+}
+function mesh(grid){for(let i=0;i<grid.length-1;i++)for(let j=0;j<grid[i].length-1;j++){let a=grid[i][j],b=grid[i+1][j],c=grid[i+1][j+1],d=grid[i][j+1];tri(a,b,c);tri(a,c,d)}}
+// Moving key light, a cool fill and a warm specular highlight.
+function lighting(nx,ny,nz){
+ let t=phase(),lx=.72*Math.cos(t),ly=.62*Math.sin(t)-.22,lz=.75;
+ let m=Math.hypot(nx,ny,nz)||1;nx/=m;ny/=m;nz/=m;
+ let diffuse=Math.max(0,nx*lx+ny*ly+nz*lz);
+ let half=Math.max(0,nx*lx*.55+ny*(ly+.65)*.55+nz*.78);
+ let spec=Math.pow(Math.min(1,half),18);
+ return [.34+.90*diffuse+.20*Math.max(0,-nx*.4+ny*.2+nz*.6),spec];
+}
+function petal(cx,cy,s,ang,len,width,rise,base,pal){
+ let ca=Math.cos(ang),sa=Math.sin(ang),grid=[],nu=16,nv=8;
+ for(let i=0;i<=nu;i++){let u=i/nu,shape=Math.pow(Math.sin(Math.PI*u),.82),row=[];
+  for(let j=0;j<=nv;j++){let v=j/nv*2-1,side=width*shape*v,rad=base+len*u;
+   let z=rise*(u*u*.72+u*.28)+width*.30*shape*v*v+2.5*shape*(1-v*v);
+   let x=ca*rad-sa*side,y=sa*rad+ca*side;
+   let dzdu=rise*(1.44*u+.28),dzds=width*.60*shape*v;
+   let [light,spec]=lighting(-ca*dzdu+sa*dzds,-sa*dzdu-ca*dzds,len);
+   let ao=(.32+.68*clamp(u*2.5))*(.72+.28*(1-v*v));
+   let edge=.15*Math.pow(Math.abs(v),5)+.20*Math.pow(u,5);
+   let bright=(light+edge)*ao*(.95+.05*Math.cos(v*19+u*2));
+   let tip=clamp(u*.65+Math.abs(v)*.15),col=pal[1],lo=pal[0],hi=pal[2];
+   let rgb=col.map((c,k)=>mix(mix(lo[k],c,clamp(u*2.2)),hi[k],tip*.65)*bright+spec*30*ao);
+   row.push(project(cx,cy,s,x,y,z,...rgb));
+  }grid.push(row);
+ }mesh(grid);
+}
+function lotus(cx,cy,s,pal,offset){
+ let breath=.985+.015*Math.sin(phase()+offset);
+ const layers=[{n:12,l:100,w:23,h:20,b:10},{n:10,l:76,w:21,h:38,b:8},{n:8,l:53,w:17,h:48,b:5},{n:6,l:31,w:12,h:43,b:3}];
+ layers.forEach((L,k)=>{for(let j=0;j<L.n;j++)petal(cx,cy,s,TAU*(j/L.n+k*.043)+offset,L.l*breath,L.w,L.h,L.b,pal)});
+ for(let j=0;j<45;j++){let a=j*2.39996,r=2+Math.sqrt(j)*1.35,x=Math.cos(a)*r,y=Math.sin(a)*r,z=40+5*rnd(j+70),p=project(cx,cy,s,x,y,z,255,196,111);
+  let xx=Math.round(p.x),yy=Math.round(p.y);if(xx>=0&&xx<cols&&yy>=0&&yy<rows){let i=yy*cols+xx;if(p.z>depth[i]){depth[i]=p.z;rgb[i*3]=255;rgb[i*3+1]=185+45*rnd(j);rgb[i*3+2]=110}}
+ }
+}
+function pad(cx,cy,s,seed){
+ let grid=[],n=72,m=12,rot=seed*1.71,ca=Math.cos(rot),sa=Math.sin(rot);
+ // Contact shadow on the water only, never painted over other objects.
+ for(let yy=Math.max(0,Math.floor(cy-48*s));yy<Math.min(rows,cy+55*s);yy++)
+ for(let xx=Math.max(0,Math.floor(cx-72*s));xx<Math.min(cols,cx+72*s);xx++){
+  let dx=(xx-cx)/(68*s),dy=(yy-cy-4*s)/(49*s),d=dx*dx+dy*dy,i=yy*cols+xx;
+  if(d<1&&depth[i]<-1e5){let k=i*3,f=1-.50*(1-d);rgb[k]*=f;rgb[k+1]*=f;rgb[k+2]*=f}
+ }
+ for(let i=0;i<=m;i++){let u=i/m,row=[];for(let j=0;j<=n;j++){
+  let a=.28+(TAU-.56)*j/n,r=65*u*(1+.035*Math.sin(a*5+seed)+.016*Math.sin(a*11));
+  let x=Math.cos(a)*r*ca-Math.sin(a)*r*sa,y=Math.cos(a)*r*sa+Math.sin(a)*r*ca;
+  let vein=Math.pow(Math.max(0,Math.cos(a*13+u*.65)),18)*Math.sin(Math.PI*u*.9);
+  let secondary=Math.pow(Math.max(0,Math.cos(a*39-u*9)),22)*u*.35;
+  let edge=Math.pow(u,14),z=2+5*u*u+1.4*Math.sin(a*3+seed)*u;
+  let [light,spec]=lighting(-.18*Math.cos(a+rot)*u,-.18*Math.sin(a+rot)*u,1);
+  let ao=.62+.38*clamp(u*3),v=vein+secondary;
+  let rcol=(40+34*v+34*edge)*light*ao+spec*18,gcol=(126+54*v+42*edge)*light*ao+spec*28,bcol=(110+38*v+34*edge)*light*ao+spec*26;
+  row.push(project(cx,cy,s,x,y,z,rcol,gcol,bcol));
+ }grid.push(row)}mesh(grid);
+}
+function scene(){
+ water();
+ // Leaves drift gently; the flower reserve is evaluated in screen space.
+ drawingPads=true;
+ const pads=[[.08,.38,.30,2],[.28,.10,.35,5],[.70,.17,.43,3],[.90,.28,.30,8],[.10,.73,.39,9],[.30,.86,.40,10],[.58,.88,.32,4],[.92,.92,.25,6]];
+ pads.forEach(([x,y,s,seed])=>{let a=phase()+seed*1.7;pad(cols*x+.65*Math.sin(a),rows*y+.8*Math.cos(a),s,seed)});
+ drawingPads=false;
+ leafDepth.set(depth);
+ // All flowers are composited in front of the water and leaves.
+ depth.fill(-1e6);
+ flowers.forEach(f=>lotus(cols*f.x,rows*f.y,f.s,palettes[f.p],f.a));
+ // Screen-space ambient occlusion: depth discontinuities, at two radii.
+ for(let y=3;y<rows-3;y++)for(let x=3;x<cols-3;x++){let i=y*cols+x;if(depth[i]<-1e5)continue;let occ=0;
+  for(const d of [-3,3,-3*cols,3*cols,-cols-2,-cols+2,cols-2,cols+2,-cols-1,-cols+1,cols-1,cols+1]){
+   let z=depth[i+d];if(z>-1e5)occ+=clamp((z-depth[i]-.6)/7);
+  }
+  let ao=1-.52*occ/12,k=i*3;rgb[k]*=ao;rgb[k+1]*=ao;rgb[k+2]*=ao;
+ }
+ // Sparse drifting fairy lights, with a soft halo in the water.
+ for(let j=0;j<82;j++){
+  let a=phase(1)+j*2.3,x=cols*(.04+.92*rnd(j+200))+.9*Math.sin(a),y=rows*(.04+.92*rnd(j+400))+.7*Math.cos(a);
+  let v=Math.pow(.5+.5*Math.sin(phase(2)+j*2.3),5);
+  for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){
+   let xx=Math.round(x)+dx,yy=Math.round(y)+dy;if(xx<0||xx>=cols||yy<0||yy>=rows)continue;
+   let i=yy*cols+xx;if(depth[i]>-1e5||leafDepth[i]>-1e5||flowerReserve(xx,yy))continue;
+   let h=v*Math.exp(-(dx*dx+dy*dy)*1.25),k=i*3;rgb[k]+=155*h;rgb[k+1]+=110*h;rgb[k+2]+=82*h;
+  }
+ }
+}
+function render(target=out,width=sw,height=sh){if(!width||!height)return;scene();target.save();target.setTransform(target.canvas.width/width,0,0,target.canvas.height/height,0,0);target.fillStyle='#080c17';target.fillRect(0,0,width,height);
+ let cw=width/cols,ch=height/rows;target.font=Math.min(cw/.603,ch*1.03)+'px '+mono;target.textAlign='center';target.textBaseline='middle';const ramp='.,:;+=*x%#@';
+ for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){let i=y*cols+x,k=i*3,r=rgb[k],g=rgb[k+1],b=rgb[k+2],lum=.25*r+.55*g+.20*b,grain=rnd(i);
+  if(lum<9+grain*3)continue;let level=Math.floor(clamp((lum-13)/205)*10+grain*.55);level=Math.min(10,level);
+  target.fillStyle='rgb('+[r,g,b].map(v=>Math.round(clamp(v,0,255))).join(',')+')';target.fillText(ramp[level],(x+.5)*cw,(y+.55)*ch);
+ }target.restore()}
+
+function resize(){let r=stage.getBoundingClientRect();if(!r.width||!r.height)return;sw=r.width;sh=r.height;let d=Math.min(2,devicePixelRatio||1);canvas.width=Math.round(sw*d);canvas.height=Math.round(sh*d);render()}
+function progress(){seek.value=time;seek.style.setProperty('--progress',100*time/D+'%');seek.setAttribute('aria-valuetext',Math.floor(time)+' de 24 segundos')}
+function controls(){ $('#play').setAttribute('aria-label',playing?'Pausar':'Reproducir');$('#play-shape').setAttribute('d',playing?'M8 5v14m8-14v14':'M8 5l11 7-11 7z');$('#sound').setAttribute('aria-pressed',String(soundOn));$('#waves').style.display=soundOn?'':'none';$('#mute').style.display=soundOn?'none':'';$('#start').hidden=!(playing&&!soundOn);progress()}
+// Música ambiental original sintetizada; requiere un gesto del usuario.
+function stopAudio(){for(const v of voices){try{v.stop()}catch(e){}}voices=[];if(master){master.disconnect();master=null}}
+function startAudio(){stopAudio();if(!soundOn||!playing||seeking)return;try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume();master=audio.createGain();master.gain.value=.055;master.connect(audio.destination);audioStart=audio.currentTime;let notes=[130.81,164.81,196,246.94,261.63];notes.forEach((f,i)=>{let o=audio.createOscillator(),g=audio.createGain(),lfo=audio.createOscillator(),lg=audio.createGain();o.type='sine';o.frequency.value=f;g.gain.value=.16/(1+i*.3);lfo.frequency.value=(1+i%3)/D;lg.gain.value=.035;lfo.connect(lg);lg.connect(g.gain);o.connect(g);g.connect(master);o.start();lfo.start();voices.push(o,lfo)})}catch(e){soundOn=false;$('#status').textContent='Audio no disponible.';controls()}}
+function setPlaying(v){playing=v;last=null;startAudio();controls()}
+$('#play').onclick=()=>setPlaying(!playing);$('#start').onclick=()=>{soundOn=true;setPlaying(true)};$('#sound').onclick=()=>{soundOn=!soundOn;startAudio();controls()};seek.oninput=()=>{time=Number(seek.value);last=null;render();progress()};seek.onpointerdown=()=>{seeking=true;stopAudio()};for(let ev of ['pointerup','pointercancel','blur'])window.addEventListener(ev,()=>{if(seeking){seeking=false;last=null;startAudio()}});
+function download(blob,name){let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
+$('#save').onclick=()=>{let c=document.createElement('canvas');c.width=810;c.height=1440;render(c.getContext('2d'),810,1440);c.toBlob(b=>{if(b)download(b,'lotus-ascii.png')},'image/png')};
+$('#expand').hidden=!document.fullscreenEnabled;$('#expand').onclick=()=>{let promise=document.fullscreenElement?document.exitFullscreen():player.requestFullscreen();promise?.catch(()=>{$('#status').textContent='Pantalla completa no disponible.'})};document.addEventListener('fullscreenchange',()=>{$('#expand').setAttribute('aria-label',document.fullscreenElement?'Salir de pantalla completa':'Pantalla completa');$('#expand-shape').setAttribute('d',document.fullscreenElement?'M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5':'M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5')});
+// Exportación local del lienzo; el navegador decide si admite MP4 o WebM.
+if(!canvas.captureStream||!window.MediaRecorder)$('#video').hidden=true;$('#video').onclick=()=>{if(recording)return;let stream=canvas.captureStream(30),mime=['video/mp4','video/webm;codecs=vp9','video/webm'].find(x=>MediaRecorder.isTypeSupported(x));if(!mime){$('#status').textContent='Este navegador no permite exportar video.';return}let rec=new MediaRecorder(stream,{mimeType:mime}),chunks=[],oldTime=time,oldPlaying=playing;recording=true;$('#video').disabled=true;$('#status').textContent='Grabando 24 segundos.';time=0;setPlaying(true);rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};rec.onstop=()=>{download(new Blob(chunks,{type:mime}),'lotus-ascii.'+(mime.includes('mp4')?'mp4':'webm'));stream.getTracks().forEach(t=>t.stop());recording=false;$('#video').disabled=false;time=oldTime;setPlaying(oldPlaying);render();$('#status').textContent='Video exportado.'};rec.start();setTimeout(()=>{if(rec.state==='recording')rec.stop()},D*1000)};
+function tick(now){if(last===null)last=now;if(playing&&!seeking&&now-last>=25){let dt=Math.min(now-last,100);last=now;time=(time+dt/1000)%D;render();progress()}if(!playing||seeking)last=now;requestAnimationFrame(tick)}
+new ResizeObserver(resize).observe(stage);resize();controls();requestAnimationFrame(tick);
+</script></body></html>
